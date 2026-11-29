@@ -7,13 +7,12 @@
 <link rel="icon" type="image/png" href="icon-192.png">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <meta name="apple-mobile-web-app-title" content="Sổ Thu Chi">
-<meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <title>Sổ Chi Tiêu Công Ty</title>
 
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=Lexend:wght@500;600;700&display=swap">
-<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script src="xlsx.full.min.js"></script>
 
 <style>:root{padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}body{margin:0;font-size:14px;font-family:system-ui,sans-serif}img{max-width:100%}[hidden]{display:none!important}</style>
 <style>
@@ -285,6 +284,7 @@ window.__restore=async function(file){
       </div>
       <div class="actions">
         <button class="btn primary" id="export-day">Xuất Excel cuối ngày</button>
+        <button class="btn primary" id="export-range">Xuất Excel từ tồn đầu đến nay</button>
         <button class="btn" id="copy">Sao chép báo cáo</button>
       </div>
     </section>
@@ -321,6 +321,15 @@ window.__restore=async function(file){
   <div id="month-view" hidden style="display:flex;flex-direction:column;gap:12px">
     <div id="month-body"></div>
     <div class="actions"><button class="btn primary" id="export-month">Xuất Excel cả tháng</button></div>
+    <section class="card">
+      <div class="sec-head"><h2>Xuất Excel theo khoảng ngày</h2></div>
+      <div class="two">
+        <div class="field"><label class="label" for="r-from">Từ ngày</label><input type="date" id="r-from" style="border:1px solid var(--line);background:var(--bg);border-radius:10px;padding:10px 12px"></div>
+        <div class="field"><label class="label" for="r-to">Đến ngày</label><input type="date" id="r-to" style="border:1px solid var(--line);background:var(--bg);border-radius:10px;padding:10px 12px"></div>
+      </div>
+      <div class="hint">Mặc định: từ ngày bạn gõ tồn đầu lần đầu tiên đến hôm nay.</div>
+      <div class="actions"><button class="btn primary" id="r-go">Xuất Excel khoảng này</button></div>
+    </section>
     <div id="month-personal"></div>
   </div>
 </div>
@@ -491,6 +500,7 @@ function renderDay(){
   $("v-chi").textContent="− "+fmt(c.chi)+"đ";$("v-chi-nh").textContent=fmt(c.nhanhang)+"đ";$("v-chi-gh").textContent=fmt(c.guihang)+"đ";$("v-chi-kh").textContent=fmt(c.khac)+"đ";
   $("v-end").textContent=c.end!=null?fmt(c.end)+"đ":"Chưa có tồn đầu";$("v-end").style.fontSize=c.end!=null?"":"15px";
   $("export-day").disabled=!c.list.length&&c.opening==null;$("copy").disabled=$("export-day").disabled;
+  $("export-range").disabled=!firstDate();
   const thus=sortT(c.list.filter(e=>e.kind==="thu")).reverse(),chis=sortT(c.list.filter(e=>e.kind==="chi")).reverse();
   $("thu-sub").textContent=`${thus.length} khoản · ${fmt(c.thu)}đ`;$("chi-sub").textContent=`${chis.length} khoản · ${fmt(c.chi)}đ`;
   const ld=S.loaded?null:"Đang tải…";
@@ -541,6 +551,7 @@ function renderMonth(){
       <p class="hint" style="margin:8px 2px 0">Thu tháng: tiền mặt ${fmt(T.tm)}đ · chuyển khoản ${fmt(T.ck)}đ. Bấm vào một ngày để xem chi tiết.</p>`;
     box.querySelectorAll("tr.click").forEach(tr=>tr.onclick=()=>{S.date=tr.dataset.d;S.view="day";render()});
   }
+  const f0=firstDate();if(!$("r-from").value&&f0)$("r-from").value=f0;if(!$("r-to").value)$("r-to").value=ymd(new Date());
   const mp=$("month-personal");mp.innerHTML="";if(!pcol)return;
   const p=personalSum(e=>(e.date||"").startsWith(S.month));
   mp.innerHTML=`<section class="card private"><div class="sec-head"><h2>Cá nhân tháng này</h2><span class="sub">🔒 chỉ bạn thấy</span></div>
@@ -706,6 +717,41 @@ $("export-day").onclick=()=>{
   const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,sheetFromRows(dayRows(S.date),COLS),"Ngay "+S.date.slice(8)+"-"+S.date.slice(5,7));
   saveXlsx(wb,`thu-chi-${S.date}.xlsx`);
 };
+// Ngày bắt đầu mặc định: ngày đầu tiên có tồn đầu tự gõ (nếu chưa có thì ngày đầu tiên có số liệu)
+function firstDate(){
+  const ks=Object.keys(S.days).filter(k=>typeof S.days[k].opening==="number").sort();
+  return ks[0]||(S.L&&S.L.sorted[0])||null;
+}
+function exportRange(a,b){
+  if(!window.XLSX){toast("Chưa tải xong thư viện Excel, thử lại sau giây lát");return}
+  if(!a||!b){toast("Hãy chọn đủ từ ngày và đến ngày");return}
+  if(a>b)[a,b]=[b,a];
+  buildLedger();
+  const ds=S.L.sorted.filter(d=>d>=a&&d<=b),start=dayCalc(a),last=dayCalc(b);
+  const T={tm:0,ck:0,thu:0,nhanhang:0,guihang:0,khac:0,chi:0};
+  const daily=[["Ngày","Tồn đầu","Thu tiền mặt","Thu chuyển khoản","Tổng thu","Nhận hàng","Gửi hàng","Chi khác","Tổng chi","Tồn cuối"]];
+  ds.forEach(d=>{const c=dayCalc(d);for(const k in T)T[k]+=c[k];daily.push([viDate(d),c.opening??"",c.tm,c.ck,c.thu,c.nhanhang,c.guihang,c.khac,c.chi,c.end??""])});
+  daily.push(["Cộng","",T.tm,T.ck,T.thu,T.nhanhang,T.guihang,T.khac,T.chi,""]);
+  const R=[[`BÁO CÁO THU CHI TỪ ${viDate(a)} ĐẾN ${viDate(b)}`],[],
+    ["Tồn đầu ngày "+viDate(a),"",start.opening??"Chưa có"],
+    ["(+) Tổng thu","",T.thu],["     Tiền mặt","",T.tm],["     Chuyển khoản","",T.ck],
+    ["(−) Tổng chi","",T.chi],["     Nhận hàng","",T.nhanhang],["     Gửi hàng","",T.guihang],["     Chi khác cho công ty","",T.khac],
+    ["TỒN CUỐI NGÀY "+viDate(b),"",last.end??"Chưa có"],[],["CHI TIẾT TỪNG NGÀY"],...daily];
+  const wb=XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb,sheetFromRows(R,[26,14,14,16,14,14,14,14,14,14]),"Tong hop");
+  const all=sortT(S.items.filter(e=>e.date>=a&&e.date<=b)).sort((x,y)=>x.date.localeCompare(y.date));
+  const thu=[["STT","Ngày","Giờ","Đơn số","Tên khách","Hình thức","Số tiền","Ghi chú"]];
+  all.filter(e=>e.kind==="thu").forEach((e,i)=>thu.push([i+1,viDate(e.date),hhmm(e.createdAt),e.order||"",e.customer||"",PAY_T[e.pay]||"",Number(e.amount)||0,e.note||""]));
+  thu.push(["","","","","","Tổng thu",T.thu]);
+  const chi=[["STT","Ngày","Giờ","Mục đích","Đơn số","Tên khách","Sản phẩm / mua gì","Số tiền","Ghi chú"]];
+  all.filter(e=>e.kind==="chi").forEach((e,i)=>chi.push([i+1,viDate(e.date),hhmm(e.createdAt),PURPOSE_T[e.purpose]||"Chi khác",e.order||"",e.customer||"",e.product||"",Number(e.amount)||0,e.note||""]));
+  chi.push(["","","","","","","Tổng chi",T.chi]);
+  XLSX.utils.book_append_sheet(wb,sheetFromRows(thu,[5,12,7,12,20,14,14,28]),"Khoan thu");
+  XLSX.utils.book_append_sheet(wb,sheetFromRows(chi,[5,12,7,12,12,20,24,14,28]),"Khoan chi");
+  saveXlsx(wb,`thu-chi-tu-${a}-den-${b}.xlsx`);
+}
+$("export-range").onclick=()=>exportRange(firstDate(),ymd(new Date()));
+$("r-go").onclick=()=>exportRange($("r-from").value,$("r-to").value);
 $("export-month").onclick=()=>{
   if(!window.XLSX){toast("Chưa tải xong thư viện Excel, thử lại sau giây lát");return}
   const ds=monthDates(),wb=XLSX.utils.book_new();
