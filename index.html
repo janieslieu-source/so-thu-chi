@@ -318,10 +318,17 @@ window.__restore=async function(file){
     <div class="actions"><button class="btn" id="bk-save">Sao lưu ra file</button>
       <label class="btn" style="cursor:pointer">Khôi phục từ file<input type="file" id="bk-load" accept=".json,application/json" hidden></label></div>
     <div class="actions" style="align-items:center"><button class="btn primary" id="app-update">Cập nhật bản mới nhất</button>
-      <span class="hint">Phiên bản: <b>29/11/2026 15:09</b> · không mất dữ liệu khi cập nhật</span></div>
+      <span class="hint">Phiên bản: <b>29/11/2026 15:13</b> · không mất dữ liệu khi cập nhật</span></div>
+    <div class="hint" id="store-info">Đang kiểm tra dữ liệu trong máy…</div>
   </section>
   <script>
     document.getElementById("bk-save").onclick=()=>window.__backup();
+    (async()=>{const el=document.getElementById("store-info");
+      let persisted=false;try{if(navigator.storage&&navigator.storage.persist)persisted=await navigator.storage.persist()}catch(e){}
+      const tick=()=>{try{const L=(S.items||[]).map(e=>e.date).filter(Boolean).sort();const n=L.length;
+        el.innerHTML=n?`Trong máy đang lưu <b>${n} khoản thu chi</b>, từ ngày <b>${viDate(L[0])}</b> đến <b>${viDate(L[n-1])}</b>.`:"Trong máy chưa có khoản thu chi nào.";
+        el.innerHTML+=persisted?" Dữ liệu được giữ cố định.":""}catch(e){}};
+      setInterval(tick,2000);setTimeout(tick,1200);})();
     document.getElementById("app-update").onclick=async()=>{const b=document.getElementById("app-update");b.disabled=true;b.textContent="Đang cập nhật…";
       try{if(window.caches){for(const k of await caches.keys())await caches.delete(k)}
         if(navigator.serviceWorker){for(const r of await navigator.serviceWorker.getRegistrations())await r.unregister()}}catch(e){}
