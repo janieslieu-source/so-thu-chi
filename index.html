@@ -12,7 +12,7 @@
 
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=Lexend:wght@500;600;700&display=swap">
-<script src="xlsx.full.min.js"></script>
+<script src="xlsx.bundle.js"></script>
 
 <style>:root{padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}body{margin:0;font-size:14px;font-family:system-ui,sans-serif}img{max-width:100%}[hidden]{display:none!important}</style>
 <style>
@@ -330,6 +330,12 @@ window.__restore=async function(file){
       <div class="hint">Mặc định: từ ngày bạn gõ tồn đầu lần đầu tiên đến hôm nay.</div>
       <div class="actions"><button class="btn primary" id="r-go">Xuất Excel khoảng này</button></div>
     </section>
+    <section class="card">
+      <div class="sec-head"><h2>Thông tin công ty</h2><span class="sub">in ở đầu file Excel</span></div>
+      <div class="field"><label class="label" for="co-name">Tên công ty</label><input id="co-name" style="border:1px solid var(--line);background:var(--bg);border-radius:10px;padding:10px 12px"></div>
+      <div class="field"><label class="label" for="co-addr">Địa chỉ</label><input id="co-addr" style="border:1px solid var(--line);background:var(--bg);border-radius:10px;padding:10px 12px"></div>
+      <div class="actions"><button class="btn" id="co-save">Lưu thông tin</button></div>
+    </section>
     <div id="month-personal"></div>
   </div>
 </div>
@@ -407,7 +413,9 @@ const PURPOSE_T={nhanhang:"Nhận hàng",guihang:"Gửi hàng",khac:"Chi khác"}
 const WHO_T={canhan:"Cá nhân",giadinh:"Gia đình"};
 
 let S={view:"day",date:ymd(new Date()),month:ymd(new Date()).slice(0,7),items:[],personal:[],days:{},loaded:false,form:null,photoBlob:null,confirmDel:null};
-let db,assets,downloads,user,col,daysCol,pcol=null;
+let db,assets,downloads,user,col,daysCol,pcol=null,companyDoc=null;
+const DEFAULT_CO={name:"CÔNG TY TRÁCH NHIỆM HỮU HẠN QUANG ANH MT",addr:"Địa chỉ: 58/56 Thống Nhất, Phường Gò Vấp, Hồ Chí Minh"};
+S.company={...DEFAULT_CO};
 
 // ---------- capabilities ----------
 (async()=>{
@@ -417,6 +425,8 @@ let db,assets,downloads,user,col,daysCol,pcol=null;
   col=db.collection("entries");daysCol=db.collection("days");
   col.onSnapshot(snap=>{clearTimeout(timer);hideStatus();S.items=snap.docs.map(d=>({id:d.id,...d.data()})).filter(e=>e.kind==="thu"||e.kind==="chi");S.loaded=true;fillLists();render()},
     err=>{clearTimeout(timer);showStatus("Lỗi tải dữ liệu: "+(err?.message||err?.code),true)});
+  companyDoc=db.doc("settings/company");
+  companyDoc.get().then(s=>{if(s.exists&&s.data())S.company={...DEFAULT_CO,...s.data()};$("co-name").value=S.company.name;$("co-addr").value=S.company.addr}).catch(()=>{});
   daysCol.onSnapshot(snap=>{const m={};snap.docs.forEach(d=>m[d.id]=d.data());S.days=m;render()},()=>{});
   // Personal entries live under data/users/<id>: private to each viewer
   try{const uid=user?await user.id():null;if(uid){pcol=db.collection("data/users/"+uid);
@@ -686,84 +696,88 @@ $("copy").onclick=async()=>{
   catch(_){const ta=document.createElement("textarea");ta.value=t;ta.style.cssText="width:100%;min-height:220px";$("day-view").prepend(ta);ta.select();toast("Chọn và sao chép đoạn văn bản")}
 };
 
-// ---------- Excel ----------
-function sheetFromRows(rows,cols){
-  const ws=XLSX.utils.aoa_to_sheet(rows);
-  for(const k in ws){if(k[0]==="!")continue;const c=ws[k];if(c.t==="n"&&!/^A/.test(k))c.z="#,##0"}
-  ws["!cols"]=cols.map(w=>({wch:w}));return ws;
+// ---------- Excel: mẫu sổ quỹ ----------
+const FONT="Times New Roman",BORDER={top:{style:"thin"},bottom:{style:"thin"},left:{style:"thin"},right:{style:"thin"}};
+const xSerial=d=>{const [y,m,dd]=d.split("-").map(Number);return (Date.UTC(y,m-1,dd)-Date.UTC(1899,11,30))/86400000};
+function xCell(v,o={}){
+  const isNum=typeof v==="number",c=isNum?{t:"n",v}:{t:"s",v:v??""};
+  const font={name:FONT,sz:o.sz||11};if(o.b)font.bold=true;if(o.red)font.color={rgb:"FF0000"};if(o.i)font.italic=true;
+  c.s={font,alignment:{horizontal:o.h||(isNum?"right":"left"),vertical:"center",wrapText:!!o.wrap}};
+  if(o.border)c.s.border=BORDER;if(o.fill)c.s.fill={patternType:"solid",fgColor:{rgb:"FCE4D6"}};
+  const nf=o.z||(isNum&&!o.raw?"#,##0":null);if(nf){c.z=nf;c.s.numFmt=nf}
+  if(o.f)c.f=o.f;return c;
 }
-// Money always lands in column G (index 6)
-function dayRows(d){
-  const c=dayCalc(d),M=(label,v)=>[label,"","","","","",v];
-  const R=[[`BÁO CÁO THU CHI NGÀY ${viDate(d)} (${wd(d)})`],[],M("Tồn đầu ngày",c.opening!=null?c.opening:"Chưa nhập"),[],
-    ["I. KHOẢN THU"],["STT","Giờ","Đơn số","Tên khách","Hình thức","","Số tiền","Ghi chú","Ảnh"]];
-  sortT(c.list.filter(e=>e.kind==="thu")).forEach((e,i)=>R.push([i+1,hhmm(e.createdAt),e.order||"",e.customer||"",PAY_T[e.pay]||"","",Number(e.amount)||0,e.note||"",e.photoId?"Có":""]));
-  R.push(M("   Thu tiền mặt",c.tm),M("   Thu chuyển khoản",c.ck),M("Tổng thu",c.thu),[],
-    ["II. KHOẢN CHI"],["STT","Giờ","Mục đích","Đơn số","Tên khách","Sản phẩm / mua gì","Số tiền","Ghi chú","Ảnh"]);
-  sortT(c.list.filter(e=>e.kind==="chi")).forEach((e,i)=>R.push([i+1,hhmm(e.createdAt),PURPOSE_T[e.purpose]||"Chi khác",e.order||"",e.customer||"",e.product||"",Number(e.amount)||0,e.note||"",e.photoId?"Có":""]));
-  R.push(M("   Nhận hàng",c.nhanhang),M("   Gửi hàng",c.guihang),M("   Chi khác cho công ty",c.khac),M("Tổng chi",c.chi),[],
-    ["III. TỔNG KẾT QUỸ"],M("Tồn đầu ngày",c.opening!=null?c.opening:"Chưa nhập"),M("(+) Tổng thu",c.thu),M("(−) Tổng chi",c.chi),
-    M("TỒN CUỐI NGÀY",c.end!=null?c.end:"Chưa có tồn đầu"));
-  return R;
+function dienGiai(e){
+  let t;
+  if(e.kind==="thu")t=`Thu tiền${e.order?" đơn "+e.order:""}${e.customer?" – "+e.customer:""} (${PAY_T[e.pay]||"Tiền mặt"})`;
+  else if(e.purpose==="nhanhang")t=`Nhận hàng ${e.product||""}${e.customer?" của "+e.customer:""}`;
+  else if(e.purpose==="guihang")t=`Gửi hàng ${e.product||""}${e.order?" đơn "+e.order:""}${e.customer?" cho "+e.customer:""}`;
+  else t=e.product||"Chi khác";
+  return t.trim()+(e.note?` (${e.note.replace(/\n/g," ")})`:"");
 }
-const COLS=[22,7,14,14,18,24,14,28,6];
+function soQuySheet(a,b,title){
+  buildLedger();
+  const items=S.items.filter(e=>e.date>=a&&e.date<=b).sort((x,y)=>x.date.localeCompare(y.date)||(x.createdAt||0)-(y.createdAt||0));
+  const open=dayCalc(a).opening??0;
+  const ws={},M=[],enc=XLSX.utils.encode_cell,put=(r,c,v,o)=>{ws[enc({r,c})]=xCell(v,o)},span=(r1,c1,r2,c2)=>M.push({s:{r:r1,c:c1},e:{r:r2,c:c2}});
+  put(0,0,S.company.name,{b:1});span(0,0,0,5);
+  put(1,0,S.company.addr,{});span(1,0,1,5);
+  put(3,0,title,{b:1,sz:14,h:"center"});span(3,0,3,5);
+  const H={b:1,h:"center",border:1,fill:1};
+  put(5,0,"TT",H);put(6,0,"",H);span(5,0,6,0);
+  put(5,1,"Ngày",H);put(6,1,"",H);span(5,1,6,1);
+  put(5,2,"Diễn giải",H);put(6,2,"",H);span(5,2,6,2);
+  put(5,3,"Chuyển khoản",H);put(5,4,"",H);put(5,5,"",H);span(5,3,5,5);
+  put(6,3,"Thu",H);put(6,4,"Chi",H);put(6,5,"Tồn",H);
+  const P={border:1,fill:1},T={border:1};let r=7;
+  put(r,0,"",P);put(r,1,"",P);put(r,2,"Đầu kỳ",{...P,b:1,h:"right"});put(r,3,open,{...P,b:1});put(r,4,"",P);put(r,5,"",P);
+  let thu=open,chi=0;
+  items.forEach((e,i)=>{r++;const amt=Number(e.amount)||0;
+    put(r,0,i+1,{...T,h:"center",raw:1});put(r,1,xSerial(e.date),{...T,h:"center",z:"dd/mm/yyyy"});put(r,2,dienGiai(e),{...T,wrap:1});
+    if(e.kind==="thu"){thu+=amt;put(r,3,amt,T);put(r,4,"",T)}else{chi+=amt;put(r,3,"",T);put(r,4,amt,T)}
+    put(r,5,"",T)});
+  r++;["",items.length+1,"","","",""].forEach((v,c)=>put(r,c,c===1?"":v,{...T,h:"center",raw:1}));put(r,0,items.length+1,{...T,h:"center",raw:1});
+  const lastData=r;r++;
+  put(r,0,"",P);put(r,1,"TỔNG CỘNG",{...P,b:1});put(r,2,"",P);span(r,1,r,2);
+  put(r,3,thu,{...P,b:1,f:`SUM(D8:D${lastData+1})`});
+  put(r,4,chi,{...P,b:1,f:`SUM(E9:E${lastData+1})`});
+  put(r,5,thu-chi,{...P,b:1,red:1,f:`D${r+1}-E${r+1}`});
+  ws["!ref"]=XLSX.utils.encode_range({s:{r:0,c:0},e:{r,c:5}});ws["!merges"]=M;
+  ws["!cols"]=[{wch:4},{wch:11},{wch:38},{wch:12},{wch:12},{wch:12}];
+  ws["!margins"]={left:0.4,right:0.3,top:0.5,bottom:0.5,header:0.3,footer:0.3};
+  return ws;
+}
 async function saveXlsx(wb,name){
   if(!downloads){toast("Trang này chưa được phép tải file");return}
-  const blob=new Blob([XLSX.write(wb,{bookType:"xlsx",type:"array"})],{type:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"});
+  const blob=new Blob([XLSX.write(wb,{bookType:"xlsx",type:"array",cellStyles:true})],{type:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"});
   try{await downloads.save({filename:name,data:blob})}catch(e){if(e?.code!=="dismissed")toast("Không tải được file")}
 }
-$("export-day").onclick=()=>{
+function exportSoQuy(a,b,title,name){
   if(!window.XLSX){toast("Chưa tải xong thư viện Excel, thử lại sau giây lát");return}
-  const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,sheetFromRows(dayRows(S.date),COLS),"Ngay "+S.date.slice(8)+"-"+S.date.slice(5,7));
-  saveXlsx(wb,`thu-chi-${S.date}.xlsx`);
-};
+  if(!a||!b){toast("Hãy chọn đủ từ ngày và đến ngày");return}
+  if(a>b)[a,b]=[b,a];
+  const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,soQuySheet(a,b,title(a,b)),"So quy");saveXlsx(wb,name(a,b));
+}
 // Ngày bắt đầu mặc định: ngày đầu tiên có tồn đầu tự gõ (nếu chưa có thì ngày đầu tiên có số liệu)
 function firstDate(){
   const ks=Object.keys(S.days).filter(k=>typeof S.days[k].opening==="number").sort();
   return ks[0]||(S.L&&S.L.sorted[0])||null;
 }
-function exportRange(a,b){
-  if(!window.XLSX){toast("Chưa tải xong thư viện Excel, thử lại sau giây lát");return}
-  if(!a||!b){toast("Hãy chọn đủ từ ngày và đến ngày");return}
-  if(a>b)[a,b]=[b,a];
-  buildLedger();
-  const ds=S.L.sorted.filter(d=>d>=a&&d<=b),start=dayCalc(a),last=dayCalc(b);
-  const T={tm:0,ck:0,thu:0,nhanhang:0,guihang:0,khac:0,chi:0};
-  const daily=[["Ngày","Tồn đầu","Thu tiền mặt","Thu chuyển khoản","Tổng thu","Nhận hàng","Gửi hàng","Chi khác","Tổng chi","Tồn cuối"]];
-  ds.forEach(d=>{const c=dayCalc(d);for(const k in T)T[k]+=c[k];daily.push([viDate(d),c.opening??"",c.tm,c.ck,c.thu,c.nhanhang,c.guihang,c.khac,c.chi,c.end??""])});
-  daily.push(["Cộng","",T.tm,T.ck,T.thu,T.nhanhang,T.guihang,T.khac,T.chi,""]);
-  const R=[[`BÁO CÁO THU CHI TỪ ${viDate(a)} ĐẾN ${viDate(b)}`],[],
-    ["Tồn đầu ngày "+viDate(a),"",start.opening??"Chưa có"],
-    ["(+) Tổng thu","",T.thu],["     Tiền mặt","",T.tm],["     Chuyển khoản","",T.ck],
-    ["(−) Tổng chi","",T.chi],["     Nhận hàng","",T.nhanhang],["     Gửi hàng","",T.guihang],["     Chi khác cho công ty","",T.khac],
-    ["TỒN CUỐI NGÀY "+viDate(b),"",last.end??"Chưa có"],[],["CHI TIẾT TỪNG NGÀY"],...daily];
-  const wb=XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(wb,sheetFromRows(R,[26,14,14,16,14,14,14,14,14,14]),"Tong hop");
-  const all=sortT(S.items.filter(e=>e.date>=a&&e.date<=b)).sort((x,y)=>x.date.localeCompare(y.date));
-  const thu=[["STT","Ngày","Giờ","Đơn số","Tên khách","Hình thức","Số tiền","Ghi chú"]];
-  all.filter(e=>e.kind==="thu").forEach((e,i)=>thu.push([i+1,viDate(e.date),hhmm(e.createdAt),e.order||"",e.customer||"",PAY_T[e.pay]||"",Number(e.amount)||0,e.note||""]));
-  thu.push(["","","","","","Tổng thu",T.thu]);
-  const chi=[["STT","Ngày","Giờ","Mục đích","Đơn số","Tên khách","Sản phẩm / mua gì","Số tiền","Ghi chú"]];
-  all.filter(e=>e.kind==="chi").forEach((e,i)=>chi.push([i+1,viDate(e.date),hhmm(e.createdAt),PURPOSE_T[e.purpose]||"Chi khác",e.order||"",e.customer||"",e.product||"",Number(e.amount)||0,e.note||""]));
-  chi.push(["","","","","","","Tổng chi",T.chi]);
-  XLSX.utils.book_append_sheet(wb,sheetFromRows(thu,[5,12,7,12,20,14,14,28]),"Khoan thu");
-  XLSX.utils.book_append_sheet(wb,sheetFromRows(chi,[5,12,7,12,12,20,24,14,28]),"Khoan chi");
-  saveXlsx(wb,`thu-chi-tu-${a}-den-${b}.xlsx`);
-}
+const rangeTitle=(a,b)=>a===b?`SỔ QUỸ CHUYỂN KHOẢN ngày ${viDate(a)}`:`SỔ QUỸ CHUYỂN KHOẢN từ ${viDate(a)} đến ${viDate(b)}`;
+const exportRange=(a,b)=>exportSoQuy(a,b,rangeTitle,(x,y)=>`so-quy-tu-${x}-den-${y}.xlsx`);
+$("export-day").onclick=()=>exportSoQuy(S.date,S.date,rangeTitle,x=>`so-quy-${x}.xlsx`);
 $("export-range").onclick=()=>exportRange(firstDate(),ymd(new Date()));
 $("r-go").onclick=()=>exportRange($("r-from").value,$("r-to").value);
-$("export-month").onclick=()=>{
-  if(!window.XLSX){toast("Chưa tải xong thư viện Excel, thử lại sau giây lát");return}
-  const ds=monthDates(),wb=XLSX.utils.book_new();
-  const R=[[`TỔNG HỢP THU CHI THÁNG ${S.month.slice(5)}/${S.month.slice(0,4)}`],[],["Ngày","Tồn đầu","Thu tiền mặt","Thu chuyển khoản","Tổng thu","Nhận hàng","Gửi hàng","Chi khác","Tổng chi","Tồn cuối"]];
-  const T=Array(8).fill(0);
-  ds.forEach(d=>{const c=dayCalc(d),v=[c.tm,c.ck,c.thu,c.nhanhang,c.guihang,c.khac,c.chi];v.forEach((x,i)=>T[i]+=x);R.push([viDate(d),c.opening??"",...v,c.end??""])});
-  R.push(["Cộng tháng","",...T.slice(0,7),""]);
-  XLSX.utils.book_append_sheet(wb,sheetFromRows(R,[12,13,13,15,13,13,13,13,13,13]),"Tong hop");
-  ds.forEach(d=>XLSX.utils.book_append_sheet(wb,sheetFromRows(dayRows(d),COLS),d.slice(8)+"-"+d.slice(5,7)));
-  saveXlsx(wb,`thu-chi-thang-${S.month}.xlsx`);
+$("export-month").onclick=()=>{const [y,m]=S.month.split("-").map(Number);
+  exportSoQuy(S.month+"-01",ymd(new Date(y,m,0)),()=>`SỔ QUỸ CHUYỂN KHOẢN tháng ${pad(m)}/${y}`,()=>`so-quy-thang-${S.month}.xlsx`)};
+
+// ---------- thông tin công ty in trên file ----------
+$("co-save").onclick=async()=>{
+  S.company={name:$("co-name").value.trim()||DEFAULT_CO.name,addr:$("co-addr").value.trim()};
+  try{if(companyDoc)await companyDoc.set(S.company);toast("Đã lưu thông tin công ty")}catch(e){toast("Chưa lưu được")}
 };
 
+$("co-name").value=S.company.name;$("co-addr").value=S.company.addr;
 render();
 </script>
 
