@@ -149,6 +149,12 @@ header.top h1{font-size:22px}
 .photo-drop img{max-height:220px;width:100%;object-fit:contain;display:block}
 .photo-drop input{position:absolute;inset:0;opacity:0;cursor:pointer}
 
+.mic-wrap{position:relative}
+.mic-wrap>input,.mic-wrap>textarea{padding-right:50px!important;width:100%}
+.mic{position:absolute;right:6px;top:50%;transform:translateY(-50%);width:38px;height:38px;border-radius:50%;border:0;background:var(--accent-soft);color:var(--accent);display:grid;place-items:center;padding:0}
+.mic-wrap.ta .mic{top:8px;transform:none}
+.mic.on{background:var(--out);color:#fff}
+@media (prefers-reduced-motion:no-preference){.mic.on{animation:micpulse 1s ease-in-out infinite}@keyframes micpulse{50%{box-shadow:0 0 0 7px var(--out-soft)}}}
 .lightbox{position:fixed;inset:0;background:rgb(0 0 0/.88);z-index:40;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:calc(env(safe-area-inset-top,0px) + 16px) 16px calc(env(safe-area-inset-bottom,0px) + 16px)}
 .lightbox img{max-width:100%;max-height:78vh;border-radius:8px}
 .lightbox p{color:#eee;max-width:560px;text-align:center;white-space:pre-wrap;margin:0}
@@ -631,7 +637,7 @@ function openForm(kind,e){
   $("form-overlay").hidden=false;
   setTimeout(()=>({thu:$("t-order"),chi:$("c-product"),canhan:$("p-item")})[kind].focus(),60);
 }
-function closeForm(){$("form-overlay").hidden=true;S.form=null;S.photoBlob=null}
+var closeForm=function(){$("form-overlay").hidden=true;S.form=null;S.photoBlob=null};
 function setPreview(src){const img=$("photo-preview");if(src){img.src=src;img.hidden=false;$("photo-hint").hidden=true}else{img.hidden=true;img.removeAttribute("src");$("photo-hint").hidden=false}}
 $("add-thu").onclick=()=>openForm("thu");$("add-chi").onclick=()=>openForm("chi");$("add-cn").onclick=()=>openForm("canhan");
 $("form-close").onclick=closeForm;
@@ -778,6 +784,87 @@ $("co-save").onclick=async()=>{
 };
 
 $("co-name").value=S.company.name;$("co-addr").value=S.company.addr;
+// ---------- micro: bấm và nói để nhập ----------
+const VOICE={dict:null,SR:window.SpeechRecognition||window.webkitSpeechRecognition||null,active:null};
+const MIC_SVG='<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M12 14a3 3 0 0 0 3-3V5a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.92V21h2v-3.08A7 7 0 0 0 19 11h-2z"/></svg>';
+const micOK=()=>!!(VOICE.dict||VOICE.SR);
+function refreshMics(){document.querySelectorAll(".mic").forEach(b=>b.hidden=!micOK())}
+(async()=>{
+  try{VOICE.dict=window.claude?.use?await window.claude.use("dictation"):null}catch(_){VOICE.dict=null}
+  if(VOICE.dict){
+    VOICE.dict.onPartial(({text})=>VOICE.active?.partial(text));
+    VOICE.dict.onFinal(({text})=>VOICE.active?.final(text));
+    VOICE.dict.onState(({state,reason})=>{if(state==="idle"&&VOICE.active)VOICE.active.end(reason);
+      if(state==="idle"&&(reason==="unavailable"||reason==="not_granted")){VOICE.dict=null;refreshMics()}});
+  }
+  refreshMics();
+})();
+// Đổi lời nói thành số tiền: "500 nghìn", "năm trăm nghìn", "1 triệu 2", "2tr5", "300k", "1,5 triệu", "1 triệu rưỡi"
+function parseSpokenMoney(t){
+  t=" "+t.toLowerCase()+" ";
+  t=t.replace(/(\d)[.\s](?=\d{3}(\D|$))/g,"$1").replace(/(\d)[.\s](?=\d{3}(\D|$))/g,"$1").replace(/(\d),(\d)/g,"$1.$2");
+  const W={"không":0,"một":1,"mốt":1,"hai":2,"ba":3,"bốn":4,"tư":4,"năm":5,"lăm":5,"sáu":6,"bảy":7,"bẩy":7,"tám":8,"chín":9};
+  const toks=t.match(/\d+(?:\.\d+)?|[a-zà-ỹđ]+/g)||[];
+  let total=0,sub=0,last=0,unit=1,any=false;
+  for(const k of toks){
+    if(/^\d/.test(k)){const n=parseFloat(k);any=true;if(n>=1000){total+=n;sub=0;last=0}else{sub+=n;last=n<10?n:0}continue}
+    if(k in W){sub+=W[k];last=W[k];any=true}
+    else if(k==="mười"){sub+=10;last=0;any=true}
+    else if(k==="mươi"){sub+=last*9;last=0}
+    else if(k==="trăm"){sub+=last*99;last=0}
+    else if(k==="nghìn"||k==="ngàn"||k==="k"){total+=(sub||1)*1e3;sub=0;last=0;unit=1e3}
+    else if(k==="triệu"||k==="tr"||k==="củ"){total+=(sub||1)*1e6;sub=0;last=0;unit=1e6}
+    else if(k==="tỷ"||k==="tỉ"){total+=(sub||1)*1e9;sub=0;last=0;unit=1e9}
+    else if(k==="rưỡi"){total+=unit/2}
+  }
+  if(sub){if(unit>1&&sub<10)total+=sub*unit/10;else if(unit>1&&sub<100)total+=sub*unit/100;else total+=sub}
+  return any?Math.round(total):0;
+}
+function addMic(id,kind){
+  const el=$(id);if(!el||el.dataset.mic)return;el.dataset.mic="1";
+  const wrap=document.createElement("div");wrap.className="mic-wrap"+(el.tagName==="TEXTAREA"?" ta":"");
+  el.parentNode.insertBefore(wrap,el);wrap.appendChild(el);
+  const b=document.createElement("button");b.type="button";b.className="mic";b.innerHTML=MIC_SVG;b.setAttribute("aria-label","Nói để nhập");b.hidden=!micOK();
+  wrap.appendChild(b);
+  b.onclick=()=>{if(VOICE.active){const same=VOICE.active.btn===b;stopVoice();if(same)return}startVoice(el,kind,b)};
+}
+function applySpoken(s){
+  const spoken=(s.text+" "+s.interim).replace(/\s+/g," ").trim();
+  if(s.kind==="money"){const n=parseSpokenMoney(spoken);s.input.value=n?fmt(n):s.base}
+  else if(s.kind==="code"){s.input.value=spoken?spoken.replace(/\s+/g,"").toUpperCase():s.base}
+  else{const t=spoken?spoken.charAt(0).toUpperCase()+spoken.slice(1):"";s.input.value=s.base&&t?s.base.replace(/\s+$/,"")+" "+t:(t||s.base)}
+  s.input.dispatchEvent(new Event("input",{bubbles:true}));
+}
+function startVoice(input,kind,btn){
+  const long=kind==="note";
+  const s={input,kind,btn,base:input.value,text:"",interim:"",err:null,
+    partial(t){this.interim=t;applySpoken(this)},
+    final(t){this.text+=" "+t;this.interim="";applySpoken(this);if(!long&&VOICE.dict)stopVoice()},
+    end(reason){btn.classList.remove("on");if(VOICE.active===this)VOICE.active=null;
+      const r=reason||this.err;
+      if(r==="not-allowed"||r==="service-not-allowed"||r==="not_granted")toast("Chưa cho phép dùng micro. Hãy cho phép micro trong cài đặt trình duyệt.");
+      else if(r==="no-speech")toast("Không nghe thấy. Bấm micro và nói lại.");
+      else if(r==="network"||r==="upstream_error")toast("Micro cần có mạng để nhận giọng nói.");
+      else if(r==="unavailable"||r==="language-not-supported")toast("Máy này chưa hỗ trợ nhận giọng nói tiếng Việt.");}};
+  VOICE.active=s;btn.classList.add("on");
+  if(VOICE.dict){
+    VOICE.dict.start({language:"vi"}).catch(e=>{if(e?.code==="unavailable"){VOICE.dict.start().catch(err=>s.end(err?.code))}else s.end(e?.code)});
+  }else{
+    const r=new VOICE.SR();r.lang="vi-VN";r.interimResults=true;r.continuous=long;r.maxAlternatives=1;
+    r.onresult=e=>{let fin="",inter="";for(let i=e.resultIndex;i<e.results.length;i++){const t=e.results[i][0].transcript;e.results[i].isFinal?fin+=t:inter+=t}
+      if(fin)s.final(fin);s.partial(inter)};
+    r.onerror=e=>{s.err=e.error};r.onend=()=>s.end();
+    s.rec=r;try{r.start()}catch(e){s.end("upstream_error")}
+  }
+  toast(long?"Đang nghe… nói xong bấm lại micro để dừng":"Đang nghe… hãy nói");
+}
+function stopVoice(){const s=VOICE.active;if(!s)return;
+  if(s.rec){try{s.rec.stop()}catch(_){}}else if(VOICE.dict){VOICE.dict.stop().catch(()=>{})}
+  s.btn.classList.remove("on");VOICE.active=null;}
+[["t-order","code"],["t-customer","text"],["t-amount","money"],["c-order","code"],["c-customer","text"],["c-product","text"],["c-amount","money"],
+ ["p-item","text"],["p-amount","money"],["f-note","note"]].forEach(([id,k])=>addMic(id,k));
+const _closeForm=closeForm;closeForm=function(){stopVoice();_closeForm()};
+
 render();
 </script>
 

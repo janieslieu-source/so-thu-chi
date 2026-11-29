@@ -1,5 +1,5 @@
 // Có mạng: luôn lấy bản mới nhất. Mất mạng: dùng bản đã lưu sẵn.
-const CACHE="so-thu-chi-v5";
+const CACHE="so-thu-chi-v6";
 const CORE=["./","./index.html","./manifest.json","./icon-192.png","./icon-512.png","./apple-touch-icon.png","./xlsx.bundle.js"];
 self.addEventListener("install",e=>{e.waitUntil(caches.open(CACHE).then(c=>c.addAll(CORE.map(u=>new Request(u,{cache:"reload"})))).then(()=>self.skipWaiting()))});
 self.addEventListener("activate",e=>{e.waitUntil(caches.keys().then(ks=>Promise.all(ks.filter(k=>k!==CACHE).map(k=>caches.delete(k)))).then(()=>self.clients.claim()))});
