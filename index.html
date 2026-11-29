@@ -317,9 +317,15 @@ window.__restore=async function(file){
     <div class="hint">Dữ liệu chỉ nằm trên máy này. Nên sao lưu mỗi tuần và gửi file vào Zalo/Drive. Khi đổi máy, bấm Khôi phục và chọn file sao lưu.</div>
     <div class="actions"><button class="btn" id="bk-save">Sao lưu ra file</button>
       <label class="btn" style="cursor:pointer">Khôi phục từ file<input type="file" id="bk-load" accept=".json,application/json" hidden></label></div>
+    <div class="actions" style="align-items:center"><button class="btn primary" id="app-update">Cập nhật bản mới nhất</button>
+      <span class="hint">Phiên bản: <b>29/11/2026 15:09</b> · không mất dữ liệu khi cập nhật</span></div>
   </section>
   <script>
     document.getElementById("bk-save").onclick=()=>window.__backup();
+    document.getElementById("app-update").onclick=async()=>{const b=document.getElementById("app-update");b.disabled=true;b.textContent="Đang cập nhật…";
+      try{if(window.caches){for(const k of await caches.keys())await caches.delete(k)}
+        if(navigator.serviceWorker){for(const r of await navigator.serviceWorker.getRegistrations())await r.unregister()}}catch(e){}
+      location.replace(location.pathname+"?v="+Date.now());};
     document.getElementById("bk-load").onchange=async e=>{const f=e.target.files[0];if(!f)return;try{await window.__restore(f)}catch(err){alert("Không khôi phục được: "+err.message)}};
   </script>
 
